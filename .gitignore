@@ -11,6 +11,9 @@ node_module
 /out-tsc
 /bazel-out
 
+# Package manager store created inside the workspace
+/.pnpm-store
+
 # Node
 /node_modules
 npm-debug.log

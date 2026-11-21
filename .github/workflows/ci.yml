@@ -1,0 +1,165 @@
+name: CI
+
+# POLICY: this workflow runs for the main branch only.
+# Pull requests do not trigger it, and pushes to any other branch are ignored.
+# Tags are handled by release.yml, and only tags whose commit is on main are allowed.
+# See GITHUB-ACTIONS.md in the repository root before changing anything here.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_OPTIONS: --no-warnings
+
+jobs:
+  policy:
+    name: Branch policy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm this run is allowed
+        run: |
+          echo "event:  $GITHUB_EVENT_NAME"
+          echo "ref:    $GITHUB_REF"
+          echo "branch: $GITHUB_REF_NAME"
+
+          # Pushes are already limited to main by the `on:` block above.
+          # Manual dispatches can be started from any branch in the UI, so they
+          # are rejected here unless they target main.
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Manual runs are restricted to refs/heads/main (got $GITHUB_REF). See GITHUB-ACTIONS.md."
+            exit 1
+          fi
+
+          echo "Policy check passed."
+
+  quality:
+    name: Format, lint and typecheck
+    needs: [policy]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check formatting (Prettier)
+        run: pnpm run format:check
+
+      - name: Lint (ESLint)
+        run: pnpm run lint
+
+      - name: Typecheck (tsc --noEmit)
+        run: pnpm run typecheck
+
+      - name: Check documentation links
+        run: pnpm run docs:check
+
+  test:
+    name: Unit tests (Node ${{ matrix.node }})
+    needs: [policy]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Vitest 5 requires ^22.12+, and ESLint 10 requires ^20.19 || ^22.13 || >=24,
+        # so only the supported major lines are exercised here.
+        node: [22, 24]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.1
+
+      - name: Setup Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run unit tests with coverage
+        run: pnpm run test:coverage
+
+      - name: Summarise coverage in the job summary
+        if: always()
+        run: |
+          node -e "
+          const fs = require('node:fs');
+          const path = 'coverage/coverage-summary.json';
+          if (!fs.existsSync(path)) {
+            console.log('No coverage summary found.');
+            process.exit(0);
+          }
+          const { total } = JSON.parse(fs.readFileSync(path, 'utf8'));
+          const rows = ['statements', 'branches', 'functions', 'lines']
+            .map((k) => '| ' + k + ' | ' + total[k].pct + '% |')
+            .join('\n');
+          const md = '### Coverage (Node ${{ matrix.node }})\n\n| Metric | Coverage |\n| --- | --- |\n' + rows + '\n';
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
+          console.log(md);
+          "
+
+  build:
+    name: Build and smoke-test examples
+    runs-on: ubuntu-latest
+    needs: [policy, quality, test]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the package (ESM, CJS, types, sourcemaps)
+        run: pnpm run build
+
+      - name: Verify the build output exists
+        run: |
+          test -f dist/index.js
+          test -f dist/index.cjs
+          test -f dist/index.d.ts
+          test -f dist/README.md
+          test -f dist/LICENSE
+          echo "Build output verified."
+
+      - name: Smoke-test the examples against dist
+        run: pnpm run examples
+
+      - name: Inspect the publishable tarball
+        run: npm pack --dry-run

@@ -1,19 +1,25 @@
 /*
-created a file at root pf project named copy-extra-files.js
-and update command in package.json commadn of build
-*/
-import fs from 'fs-extra';
+ * Copies the repository-level documentation and legal files into dist/ so the
+ * published package is self-contained.
+ *
+ * Uses only node:fs (Node >= 18) so the build has no third-party dependency.
+ */
+import { copyFileSync, cpSync, existsSync, mkdirSync } from 'node:fs';
 
-const dist = 'dist/';
+const DIST = 'dist';
 
-fs.copySync('CHANGELOG.md', `${dist}/CHANGELOG.md`);
-fs.copySync('LICENSE', `${dist}LICENSE`);
-fs.copySync('README.md', `${dist}/README.md`);
-fs.copySync('.npmignore', `${dist}/.npmignore`);
-fs.copySync('.gitignore', `${dist}/.gitignore`);
+const FILES = ['CHANGELOG.md', 'LICENSE', 'README.md', '.npmignore', '.gitignore'];
 
-if (fs.existsSync('assets')) {
-  fs.copySync('assets', `${dist}assets`);
+mkdirSync(DIST, { recursive: true });
+
+for (const file of FILES) {
+  if (existsSync(file)) {
+    copyFileSync(file, `${DIST}/${file}`);
+  }
+}
+
+if (existsSync('assets')) {
+  cpSync('assets', `${DIST}/assets`, { recursive: true });
 }
 
 console.log('Extra files copied successfully!');

@@ -10,10 +10,32 @@
 
 /** Supported standard color names. */
 export type LogColor =
-  | 'black' | 'red' | 'green' | 'yellow' | 'blue' | 'magenta' | 'cyan'
-  | 'white' | 'gray' | 'grey' | 'darkred' | 'darkgreen' | 'darkblue'
-  | 'orange' | 'pink' | 'purple' | 'brown' | 'coral' | 'teal'
-  | 'aqua' | 'lime' | 'navy' | 'olive' | 'maroon' | 'silver' | (string & {});
+  | 'black'
+  | 'red'
+  | 'green'
+  | 'yellow'
+  | 'blue'
+  | 'magenta'
+  | 'cyan'
+  | 'white'
+  | 'gray'
+  | 'grey'
+  | 'darkred'
+  | 'darkgreen'
+  | 'darkblue'
+  | 'orange'
+  | 'pink'
+  | 'purple'
+  | 'brown'
+  | 'coral'
+  | 'teal'
+  | 'aqua'
+  | 'lime'
+  | 'navy'
+  | 'olive'
+  | 'maroon'
+  | 'silver'
+  | (string & {});
 
 /** Predefined log levels. */
 export type LogLevel = 'success' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
@@ -59,11 +81,11 @@ export interface LoggerConfig {
 
 const DEFAULT_COLORS: Record<LogLevel, string> = {
   success: 'green',
-  error:   'red',
-  warn:    'orange',
-  info:    'blue',
-  debug:   'gray',
-  trace:   'darkgray',
+  error: 'red',
+  warn: 'orange',
+  info: 'blue',
+  debug: 'gray',
+  trace: 'darkgray',
 };
 
 const DEFAULT_CONFIG: LoggerConfig = {
@@ -108,30 +130,45 @@ function sanitiseMessage(input: unknown): string {
 }
 
 /**
+ * Parse a single stack frame into a `{ file, line }` pair.
+ * Supports the modern `at fn (file:line:col)` format and the bare
+ * `at file:line:col` format used by some runtimes.
+ */
+function parseStackFrame(frame: string): { file: string; line: string } | null {
+  // Modern format:  at fn (file:line:col)
+  const modern = frame.match(/\((.+?):(\d+):\d+\)/);
+  if (modern) return { file: modern[1]!, line: modern[2]! };
+
+  // Fallback format:  at file:line:col
+  const fallback = frame.match(/at (.+?):(\d+):\d+/);
+  if (fallback) return { file: fallback[1]!, line: fallback[2]! };
+
+  return null;
+}
+
+/**
  * Get the caller's file‑name and line‑number from the call stack.
- * Returns `null` when the stack is unavailable (some browsers / strict CSP).
+ *
+ * Frames that belong to this library (the helper itself, `log`, and the public
+ * wrapper that was called) are skipped, so the reported location is the first
+ * frame outside the library bundle. Returns `null` when the stack is
+ * unavailable (some browsers / strict CSP / workers).
  */
 function getCallerInfo(): { file: string; line: string } | null {
   try {
     const stack = new Error().stack;
     if (!stack) return null;
 
-    const lines = stack.split('\n');
-    // The stack looks like:
-    //   Error
-    //     at getCallerInfo (src/index.ts:XX:YY)
-    //     at log (src/index.ts:ZZ:WW)
-    //     at Object.<anonymous> (user-file.ts:AA:BB)   <-- we want this one
-    const callerLine = lines[3];
-    if (!callerLine) return null;
+    const frames = stack.split('\n').slice(1);
+    // The first frame is this helper; its file identifies the library bundle.
+    const libraryFile = frames.length > 0 ? (parseStackFrame(frames[0]!)?.file ?? null) : null;
 
-    // Try modern format:  at fn (file:line:col)
-    const modern = callerLine.match(/\((.+?):(\d+):\d+\)/);
-    if (modern) return { file: modern[1]!, line: modern[2]! };
-
-    // Fallback:  at file:line:col
-    const fallback = callerLine.match(/at (.+?):(\d+):\d+/);
-    if (fallback) return { file: fallback[1]!, line: fallback[2]! };
+    for (const frame of frames) {
+      const location = parseStackFrame(frame);
+      if (!location) continue;
+      if (libraryFile && location.file === libraryFile) continue;
+      return location;
+    }
 
     return null;
   } catch {
@@ -143,10 +180,7 @@ function getCallerInfo(): { file: string; line: string } | null {
  * Build a CSS style string from a colour name / hex / rgb value
  * merged with optional `LogStyleOptions`.
  */
-function buildStyle(
-  color: string | undefined,
-  options?: LogStyleOptions,
-): string {
+function buildStyle(color: string | undefined, options?: LogStyleOptions): string {
   const parts: string[] = ['font-weight: bold'];
 
   if (color) {
@@ -191,9 +225,7 @@ function log(
   if (messages.length === 0) return;
 
   // ── Resolve colour ───────────────────────────────────────────────────
-  const resolvedColor = color
-    ?? globalConfig.colors?.[level]
-    ?? DEFAULT_COLORS[level];
+  const resolvedColor = color ?? globalConfig.colors?.[level] ?? DEFAULT_COLORS[level];
 
   // ── Build prefix ─────────────────────────────────────────────────────
   const parts: string[] = [];
@@ -249,12 +281,8 @@ function log(
  * @param clr     Optional colour override. Default: `green`.
  * @param rest    Additional values to log (joined with spaces).
  */
-export function success(
-  msg: unknown,
-  clr?: string,
-  ...rest: unknown[]
-): void {
-  log('success', clr ?? DEFAULT_COLORS.success, [msg, ...rest]);
+export function success(msg: unknown, clr?: string, ...rest: unknown[]): void {
+  log('success', clr, [msg, ...rest]);
 }
 
 /**
@@ -263,12 +291,8 @@ export function success(
  * @param clr     Optional colour override. Default: `red`.
  * @param rest    Additional values to log.
  */
-export function error(
-  msg: unknown,
-  clr?: string,
-  ...rest: unknown[]
-): void {
-  log('error', clr ?? DEFAULT_COLORS.error, [msg, ...rest]);
+export function error(msg: unknown, clr?: string, ...rest: unknown[]): void {
+  log('error', clr, [msg, ...rest]);
 }
 
 /**
@@ -277,12 +301,8 @@ export function error(
  * @param clr     Optional colour override. Default: `orange`.
  * @param rest    Additional values to log.
  */
-export function warn(
-  msg: unknown,
-  clr?: string,
-  ...rest: unknown[]
-): void {
-  log('warn', clr ?? DEFAULT_COLORS.warn, [msg, ...rest]);
+export function warn(msg: unknown, clr?: string, ...rest: unknown[]): void {
+  log('warn', clr, [msg, ...rest]);
 }
 
 /**
@@ -291,12 +311,8 @@ export function warn(
  * @param clr     Optional colour override. Default: `blue`.
  * @param rest    Additional values to log.
  */
-export function info(
-  msg: unknown,
-  clr?: string,
-  ...rest: unknown[]
-): void {
-  log('info', clr ?? DEFAULT_COLORS.info, [msg, ...rest]);
+export function info(msg: unknown, clr?: string, ...rest: unknown[]): void {
+  log('info', clr, [msg, ...rest]);
 }
 
 /**
@@ -305,12 +321,8 @@ export function info(
  * @param clr     Optional colour override. Default: `gray`.
  * @param rest    Additional values to log.
  */
-export function debug(
-  msg: unknown,
-  clr?: string,
-  ...rest: unknown[]
-): void {
-  log('debug', clr ?? DEFAULT_COLORS.debug, [msg, ...rest]);
+export function debug(msg: unknown, clr?: string, ...rest: unknown[]): void {
+  log('debug', clr, [msg, ...rest]);
 }
 
 /**
@@ -319,12 +331,8 @@ export function debug(
  * @param clr     Optional colour override. Default: `darkgray`.
  * @param rest    Additional values to log.
  */
-export function trace(
-  msg: unknown,
-  clr?: string,
-  ...rest: unknown[]
-): void {
-  log('trace', clr ?? DEFAULT_COLORS.trace, [msg, ...rest]);
+export function trace(msg: unknown, clr?: string, ...rest: unknown[]): void {
+  log('trace', clr, [msg, ...rest]);
 }
 
 /**
@@ -336,11 +344,7 @@ export function trace(
  * styledLog('Hello!', { color: 'white', background: 'rebeccapurple', fontSize: '18px' });
  * ```
  */
-export function styledLog(
-  msg: unknown,
-  options: LogStyleOptions,
-  ...rest: unknown[]
-): void {
+export function styledLog(msg: unknown, options: LogStyleOptions = {}, ...rest: unknown[]): void {
   log('info', options.color, [msg, ...rest], options);
 }
 
@@ -353,17 +357,12 @@ export function styledLog(
  * customLog('Urgent', 'color: red; background: yellow; font-size: 2em; font-weight: bold;', 'Check this!');
  * ```
  */
-export function customLog(
-  msg: unknown,
-  rawCss: string,
-  ...rest: unknown[]
-): void {
+export function customLog(msg: unknown, rawCss: string, ...rest: unknown[]): void {
   // Sanitise the raw CSS string to prevent injection.
   // The utility removes characters that could break out of a CSS context.
   const safe = rawCss.replace(/[^a-zA-Z0-9 #.,%\-_()/[\]'";:!]/g, '');
-  const joined = [String(msg ?? ''), ...rest.map((m) => String(m ?? ''))].join(' ');
-  const safeMsg = sanitiseMessage(joined);
-  console.log('%c' + safeMsg, safe);
+  const joined = [msg, ...rest].map((m) => sanitiseMessage(m)).join(' ');
+  console.log('%c' + joined, safe);
 }
 
 // -----------------------------------------------------------------------------

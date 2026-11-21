@@ -1,0 +1,26 @@
+# Dependencies
+node_modules
+.pnpm-store
+
+# Build output & reports
+dist
+coverage
+*.tgz
+
+# Lock files (managed by the package manager)
+pnpm-lock.yaml
+package-lock.json
+yarn.lock
+
+# Hand-crafted, badge heavy markup that Prettier would reflow
+README.md
+CHANGELOG.md
+LICENSE
+assets
+
+# Generated / binary assets
+*.jpg
+*.jpeg
+*.png
+*.svg
+*.ico

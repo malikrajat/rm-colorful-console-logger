@@ -1,0 +1,105 @@
+name: Release
+
+# POLICY: releases run only for tags created from the main branch, and manual
+# runs are allowed from main only. GitHub cannot filter tag events by source
+# branch, so the first step below verifies that the tagged commit is on main.
+# See GITHUB-ACTIONS.md in the repository root before changing anything here.
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Build and verify without publishing to npm
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  id-token: write # required for npm provenance
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # Full history is required for the "tag is on main" ancestry check.
+          fetch-depth: 0
+
+      - name: Enforce the main-only release policy
+        run: |
+          set -euo pipefail
+          echo "event: $GITHUB_EVENT_NAME"
+          echo "ref:   $GITHUB_REF"
+
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+              echo "::error::Manual releases are restricted to refs/heads/main (got $GITHUB_REF). See GITHUB-ACTIONS.md."
+              exit 1
+            fi
+            echo "Manual run from main - allowed."
+            exit 0
+          fi
+
+          if ! git rev-parse --verify --quiet origin/main >/dev/null; then
+            git fetch --no-tags origin main:refs/remotes/origin/main
+          fi
+
+          TAG_SHA="$(git rev-list -n 1 "$GITHUB_REF_NAME")"
+          if git merge-base --is-ancestor "$TAG_SHA" origin/main; then
+            echo "Tag $GITHUB_REF_NAME ($TAG_SHA) is on main - allowed."
+          else
+            echo "::error::Tag $GITHUB_REF_NAME ($TAG_SHA) is not on main. Releases are only allowed for tags created from main. See GITHUB-ACTIONS.md."
+            exit 1
+          fi
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify the tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG="$(node -p "require('./package.json').version")"
+          echo "tag=$TAG package=$PKG"
+          if [ "$TAG" != "$PKG" ]; then
+            echo "::error::Tag $TAG does not match package.json version $PKG"
+            exit 1
+          fi
+
+      - name: Run the full quality gate
+        run: pnpm run verify
+
+      - name: Build the package
+        run: pnpm run build
+
+      - name: Dry-run pack (always)
+        run: npm pack --dry-run
+
+      - name: Publish to npm with provenance
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.dry-run != true
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Create GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
